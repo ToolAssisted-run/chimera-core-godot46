@@ -136,3 +136,38 @@ Tests on jaffanator01: `waterbox/run-gate.sh` 51 passed, 0 failed, 0 skipped; `t
 Chimera's `test-packages` on the package 26 passed, 0 failed.
 
 Old movies: on the Godot 4.4 core the same change was checked (2026-11-21): a movie recorded with the spec-2 package gives the same pictures on the spec-3 one. It was not repeated on this version, which has the same core code (OS_Chimera keeps Godot's time) and so is expected to behave the same.
+
+## 2026-12-11: a state a Turbo seek stores is the one stored while playing (Chimera's turbo states check)
+
+Chimera's Turbo seek runs frames without drawing them
+(`SetRenderingEnabled(0)`) and stores states on the way. Here Godot draws
+every frame either way; what the switch turned off was reading the frame
+back with `glReadPixels`. That reading is not only a copy: Mesa finishes
+the frame for it, compiles code for the copy with LLVM and allocates for
+it, all in memory a state holds. So a state stored on a frame of a Turbo
+seek was not the same bytes as one stored on the same frame played
+normally, and TAStudio's state history check reported it as bad. Chimera's
+check (`chimera-run --check-turbo-states`) on the published package found
+about 10.6 MB that differed at frames 150, 250 and 299 of the test
+project, naming the switch (`render_enabled`), Mesa's and LLVM's variables
+and the heap.
+
+Now (the same change as in the Godot 4.7 core):
+
+- The frame is read back on every frame, shown or not. A frame Chimera
+  does not show skips only turning the rows over and making the picture
+  opaque.
+- The picture handed out is in no state: one buffer the size of the
+  largest window (1920x1080), taken from the invisible memory at start
+  (`alloc_invisible`) instead of Godot's heap. Nothing reads it back.
+- The switch (`render_enabled`) is `ECL_INVISIBLE`, and the window asks
+  for it when it reads a frame back instead of keeping a copy.
+
+A state of the test project at frame 299, every frame drawn, went from
+35,859,214 to 34,847,500 bytes, both packages built here.
+
+`tests/run-frontend.sh` runs the check (`engine:turbo-states`, frames 150,
+250 and 299 of the test project, after the game has started and creeps
+move), and CI asks for it by name. Before the change it failed as above.
+It was broken on purpose in the Godot 4.7 core, with the picture put back
+on Godot's heap: it failed at all three frames on the picture's addresses.
